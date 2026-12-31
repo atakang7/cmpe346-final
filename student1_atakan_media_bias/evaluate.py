@@ -5,8 +5,8 @@ import torch
 from sklearn.metrics import accuracy_score, f1_score
 
 
-def evaluate(model, loader, device):
-    """Returns metrics dict and (y_true, y_pred) tuple."""
+def predict(model, loader, device):
+    """Run the model over a loader in eval mode. Returns (y_true, y_pred) lists."""
     model.eval()
     all_preds, all_labels = [], []
     with torch.no_grad():
@@ -19,6 +19,12 @@ def evaluate(model, loader, device):
             preds = torch.argmax(logits, dim=1).cpu().tolist()
             all_preds.extend(preds)
             all_labels.extend(labels.cpu().tolist())
+    return all_labels, all_preds
+
+
+def evaluate(model, loader, device):
+    """Returns metrics dict and (y_true, y_pred) tuple."""
+    all_labels, all_preds = predict(model, loader, device)
     acc = accuracy_score(all_labels, all_preds)
     f1 = f1_score(all_labels, all_preds, average="weighted")
     metrics = {"accuracy": round(acc, 4), "f1": round(f1, 4)}

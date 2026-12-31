@@ -7,10 +7,10 @@ Pulls interesting prediction examples from the test set:
 import torch
 torch.backends.cudnn.enabled = False
 import pickle
-import re
 from datasets import load_dataset
 from transformers import AutoTokenizer
 from models import LSTMClassifier, get_transformer_model
+from text import encode_lstm
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 MAX_LENGTH = 128
@@ -32,9 +32,7 @@ def load_transformer(name, model_name):
 
 
 def predict_lstm(model, text, vocab):
-    tokens = re.findall(r'\w+', text.lower())[:MAX_LENGTH]
-    ids = [vocab.get(t, 1) for t in tokens]
-    ids += [0] * (MAX_LENGTH - len(ids))
+    ids = encode_lstm(text, vocab, MAX_LENGTH)
     input_ids = torch.tensor([ids], dtype=torch.long).to(DEVICE)
     attention_mask = torch.ones(1, MAX_LENGTH, dtype=torch.long).to(DEVICE)
     with torch.no_grad():
