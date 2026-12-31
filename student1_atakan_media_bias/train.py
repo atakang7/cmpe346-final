@@ -8,6 +8,8 @@ from torch.optim import AdamW
 from transformers import get_linear_schedule_with_warmup
 from sklearn.metrics import f1_score
 
+from evaluate import predict
+
 # cuDNN has issues with RNN on some driver versions — native CUDA impl works fine
 torch.backends.cudnn.enabled = False
 
@@ -35,18 +37,7 @@ def train_epoch(model, loader, optimizer, scheduler, device):
 
 
 def val_f1(model, loader, device):
-    model.eval()
-    all_preds, all_labels = [], []
-    with torch.no_grad():
-        for batch in loader:
-            input_ids = batch["input_ids"].to(device)
-            attention_mask = batch["attention_mask"].to(device)
-            labels = batch["label"].to(device)
-            output = model(input_ids=input_ids, attention_mask=attention_mask, labels=labels)
-            logits = output.logits if hasattr(output, "logits") else output[1]
-            preds = torch.argmax(logits, dim=1).cpu().tolist()
-            all_preds.extend(preds)
-            all_labels.extend(labels.cpu().tolist())
+    all_labels, all_preds = predict(model, loader, device)
     return f1_score(all_labels, all_preds, average="weighted")
 
 

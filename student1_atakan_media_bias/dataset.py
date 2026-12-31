@@ -1,10 +1,14 @@
 """
 Dataset loading and preprocessing for Media Bias Detection (BABE dataset).
 """
+from collections import Counter
+
 from datasets import load_dataset
 from torch.utils.data import Dataset
 from transformers import AutoTokenizer
 import torch
+
+from text import tokenize
 
 
 class BABEDataset(Dataset):
@@ -39,14 +43,10 @@ class BABEDataset(Dataset):
 
 def get_vocab(dataset, indices=None):
     """Build vocabulary from dataset, optionally restricted to given indices (to avoid val leakage)."""
-    from collections import Counter
-    import re
-
     counter = Counter()
     texts = [dataset.texts[i] for i in indices] if indices is not None else dataset.texts
     for text in texts:
-        tokens = re.findall(r'\w+', text.lower())
-        counter.update(tokens)
+        counter.update(tokenize(text))
     vocab = {"<PAD>": 0, "<UNK>": 1}
     for word, _ in counter.most_common(20000):
         vocab[word] = len(vocab)

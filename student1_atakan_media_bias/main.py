@@ -13,7 +13,7 @@ from models import LSTMClassifier, get_transformer_model
 from train import train
 from evaluate import evaluate
 from plot import plot_loss_curves, plot_comparison_bar, plot_confusion_matrices
-import re
+from text import encode_lstm
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 EPOCHS = 3
@@ -32,10 +32,7 @@ def collate_lstm(batch, vocab, max_length):
     """Tokenize raw text to token IDs for LSTM."""
     input_ids, labels = [], []
     for item in batch:
-        tokens = re.findall(r'\w+', item["text"].lower())[:max_length]
-        ids = [vocab.get(t, 1) for t in tokens]
-        ids += [0] * (max_length - len(ids))
-        input_ids.append(ids)
+        input_ids.append(encode_lstm(item["text"], vocab, max_length))
         labels.append(item["label"].item())
     return {
         "input_ids": torch.tensor(input_ids, dtype=torch.long),
@@ -52,45 +49,75 @@ def split_train_val(dataset, val_ratio=VAL_SPLIT):
                         generator=torch.Generator().manual_seed(42))
 
 
-def run_transformer(name, model_name, test_loader, train_loader, val_loader):
-    print(f"\n=== {name} ===")
+def load_or_train(name, model, train_loader, val_loader, lr, use_scheduler=True, save_extra=None):
+    """Reuse saved weights for `name` if present, otherwise train and save them.
+    `save_extra` is called after a fresh save (e.g. to store the LSTM vocab).
+    Returns (model, loss_history); loss_history is empty when weights were loaded."""
     save_path = os.path.join(SAVED_MODELS_DIR, f"{name}.pt")
     loss_history = []
-    model = get_transformer_model(model_name)
     if os.path.exists(save_path):
         print(f"Loading saved model from {save_path}")
         model.load_state_dict(torch.load(save_path, map_location=DEVICE, weights_only=True))
         model.to(DEVICE)
     else:
-        model, loss_history = train(model, train_loader, val_loader, epochs=EPOCHS, lr=2e-5, device=DEVICE)
+        model, loss_history = train(model, train_loader, val_loader, epochs=EPOCHS, lr=lr, device=DEVICE,
+                                    use_scheduler=use_scheduler)
         os.makedirs(SAVED_MODELS_DIR, exist_ok=True)
         torch.save(model.state_dict(), save_path)
+        if save_extra:
+            save_extra()
         print(f"Model saved to {save_path}")
+    return model, loss_history
+
+
+def evaluate_and_report(name, model, test_loader):
     metrics, preds = evaluate(model, test_loader, DEVICE)
     print(f"{name} → Accuracy: {metrics['accuracy']} | F1: {metrics['f1']}")
+    return metrics, preds
+
+
+def run_transformer(name, model_name, test_loader, train_loader, val_loader):
+    print(f"\n=== {name} ===")
+    model = get_transformer_model(model_name)
+    model, loss_history = load_or_train(name, model, train_loader, val_loader, lr=2e-5)
+    metrics, preds = evaluate_and_report(name, model, test_loader)
     return metrics, preds, loss_history
 
 
 def run_lstm(test_loader, train_loader, val_loader, vocab):
     print("\n=== LSTM ===")
-    save_path = os.path.join(SAVED_MODELS_DIR, "LSTM.pt")
     vocab_path = os.path.join(SAVED_MODELS_DIR, "LSTM_vocab.pkl")
-    loss_history = []
-    model = LSTMClassifier(vocab_size=len(vocab))
-    if os.path.exists(save_path):
-        print(f"Loading saved model from {save_path}")
-        model.load_state_dict(torch.load(save_path, map_location=DEVICE, weights_only=True))
-        model.to(DEVICE)
-    else:
-        model, loss_history = train(model, train_loader, val_loader, epochs=EPOCHS, lr=1e-3, device=DEVICE, use_scheduler=False)
-        os.makedirs(SAVED_MODELS_DIR, exist_ok=True)
-        torch.save(model.state_dict(), save_path)
+
+    def save_vocab():
         with open(vocab_path, "wb") as f:
             pickle.dump(vocab, f)
-        print(f"Model saved to {save_path}")
-    metrics, preds = evaluate(model, test_loader, DEVICE)
-    print(f"LSTM → Accuracy: {metrics['accuracy']} | F1: {metrics['f1']}")
+
+    model = LSTMClassifier(vocab_size=len(vocab))
+    model, loss_history = load_or_train("LSTM", model, train_loader, val_loader, lr=1e-3,
+                                        use_scheduler=False, save_extra=save_vocab)
+    metrics, preds = evaluate_and_report("LSTM", model, test_loader)
     return metrics, preds, loss_history
+
+
+def print_results_table(results):
+    print("\n=== FINAL RESULTS ===")
+    print(f"{'Model':<12} {'Accuracy':>10} {'F1':>10}")
+    print("-" * 34)
+    for model, metrics in results.items():
+        print(f"{model:<12} {metrics['accuracy']:>10} {metrics['f1']:>10}")
+
+
+def save_results(results, loss_histories, path="results/results.json"):
+    output = {
+        "student": "Atakan Gül",
+        "topic": "Media Bias Detection in News",
+        "dataset": "mediabiasgroup/BABE",
+        "results": results,
+        "loss_histories": loss_histories,
+    }
+    with open(path, "w") as f:
+        json.dump(output, f, indent=2)
+    print(f"\nResults saved to {path}")
 
 
 if __name__ == "__main__":
@@ -133,22 +160,8 @@ if __name__ == "__main__":
         if losses:
             loss_histories[name] = losses
 
-    print("\n=== FINAL RESULTS ===")
-    print(f"{'Model':<12} {'Accuracy':>10} {'F1':>10}")
-    print("-" * 34)
-    for model, metrics in results.items():
-        print(f"{model:<12} {metrics['accuracy']:>10} {metrics['f1']:>10}")
-
-    output = {
-        "student": "Atakan Gül",
-        "topic": "Media Bias Detection in News",
-        "dataset": "mediabiasgroup/BABE",
-        "results": results,
-        "loss_histories": loss_histories,
-    }
-    with open("results/results.json", "w") as f:
-        json.dump(output, f, indent=2)
-    print("\nResults saved to results/results.json")
+    print_results_table(results)
+    save_results(results, loss_histories)
 
     plot_comparison_bar(results)
     plot_confusion_matrices(all_preds)
